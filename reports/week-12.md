@@ -12,17 +12,17 @@
 
 ## Important Commits
 
-- Commit hash: (add after push)
+- Commit hash: 498fc92
 - Description: Add mock startup and market data with a validating loader
-- Link: (add the GitHub commit link)
+- Link: https://github.com/bisembaevaaigerim/css4007-ai-agents-final/commit/498fc92
 
-- Commit hash: (add after push)
+- Commit hash: f86f72a
 - Description: Add startup and market data functions with a lookup command line
-- Link: (add the GitHub commit link)
+- Link: https://github.com/bisembaevaaigerim/css4007-ai-agents-final/commit/f86f72a
 
-- Commit hash: (add after push)
+- Commit hash: 66f2886
 - Description: Add scoring rules, tests, and documentation
-- Link: (add the GitHub commit link)
+- Link: https://github.com/bisembaevaaigerim/css4007-ai-agents-final/commit/66f2886
 
 ## Current Functionality
 
