@@ -1,0 +1,27 @@
+{
+  "fintech": {
+    "market_size_usd_million": 5200,
+    "annual_growth_pct": 18,
+    "competitors_count": 150
+  },
+  "edtech": {
+    "market_size_usd_million": 1800,
+    "annual_growth_pct": 14,
+    "competitors_count": 60
+  },
+  "healthtech": {
+    "market_size_usd_million": 3200,
+    "annual_growth_pct": 22,
+    "competitors_count": 35
+  },
+  "agritech": {
+    "market_size_usd_million": 900,
+    "annual_growth_pct": 11,
+    "competitors_count": 12
+  },
+  "ecommerce": {
+    "market_size_usd_million": 8000,
+    "annual_growth_pct": 8,
+    "competitors_count": 200
+  }
+}
