@@ -1,31 +1,25 @@
-"""First working request: ask the model one question from the command line.
-
-Usage:
-    python -m startscore.cli "What does traction mean for a startup?"
-
-Tools are not connected yet (planned for week 13).
-"""
-
+import json
 import sys
 
+from startscore.agent import run_agent
 from startscore.config import ConfigError, load_config
-from startscore.llm_client import LLMError, call_llm
-
-SYSTEM_PROMPT = (
-    "You are StartScore, an assistant that explains how technology startups are "
-    "evaluated. This is an educational project, not investment advice. "
-    "If you do not know something, say so. Do not invent facts or numbers."
-)
+from startscore.data_loader import DataError
+from startscore.llm_client import LLMError
 
 
-def ask(question: str) -> str:
-    config = load_config()
-    messages = [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": question},
-    ]
-    reply = call_llm(messages, config)
-    return reply["content"] or "(The model returned an empty answer.)"
+def format_result(result: dict) -> str:
+    lines = []
+    if not result["tool_calls"]:
+        lines.append("The model chose no tool.")
+    for number, call in enumerate(result["tool_calls"], start=1):
+        lines.append(f"Tool call {number}: {call['name']}")
+        lines.append(f"Arguments: {json.dumps(call['arguments'])}")
+        lines.append("Result:")
+        lines.append(json.dumps(call["result"], indent=2))
+    if result["answer"]:
+        lines.append("Model message:")
+        lines.append(result["answer"])
+    return "\n".join(lines)
 
 
 def main(argv: list[str]) -> int:
@@ -34,10 +28,12 @@ def main(argv: list[str]) -> int:
         print('Usage: python -m startscore.cli "your question"', file=sys.stderr)
         return 2
     try:
-        print(ask(question))
-    except (ConfigError, LLMError) as error:
+        config = load_config()
+        result = run_agent(question, config)
+    except (ConfigError, LLMError, DataError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
+    print(format_result(result))
     return 0
 
 

@@ -1,13 +1,11 @@
-"""Tests for config and the LLM client. No real API calls: a fake client is used."""
-
 from types import SimpleNamespace
 
 import openai
 import pytest
 
-try:  
+try:
     import httpx
-except ImportError:  
+except ImportError:
     import httpx2 as httpx
 
 from startscore import cli
@@ -24,8 +22,6 @@ def fake_response(content="Hello", tool_calls=None):
 
 
 class FakeClient:
-    """Plays a list of results: an Exception is raised, anything else is returned."""
-
     def __init__(self, results):
         self.results = list(results)
         self.calls = []
@@ -39,10 +35,8 @@ class FakeClient:
         return result
 
 
-def status_error(cls, code):
-    return cls("error", response=httpx.Response(code, request=REQUEST), body=None)
-
-
+def status_error(cls, code, message="error"):
+    return cls(message, response=httpx.Response(code, request=REQUEST), body=None)
 
 
 def test_call_llm_returns_text_answer():
@@ -65,6 +59,15 @@ def test_call_llm_returns_tool_calls_as_plain_dicts():
         {"id": "call_1", "name": "get_startup_info", "arguments": '{"startup_id": "S001"}'}
     ]
     assert client.calls[0]["tools"] == tools
+
+
+def test_call_llm_sends_reasoning_effort_from_config():
+    client = FakeClient([fake_response("a"), fake_response("b")])
+    call_llm([{"role": "user", "content": "hi"}], CONFIG, client=client)
+    low = Config(api_key="k", model="m", timeout=5.0, reasoning_effort="low")
+    call_llm([{"role": "user", "content": "hi"}], low, client=client)
+    assert client.calls[0]["reasoning_effort"] == "none"
+    assert client.calls[1]["reasoning_effort"] == "low"
 
 
 def test_call_llm_retries_temporary_error_then_succeeds():
@@ -91,16 +94,23 @@ def test_call_llm_does_not_retry_authentication_error():
     assert len(client.calls) == 1
 
 
+def test_call_llm_bad_request_shows_the_api_message_and_is_not_retried():
+    error = status_error(openai.BadRequestError, 400, "Function tools are not supported")
+    client = FakeClient([error])
+    with pytest.raises(LLMError, match=r"rejected the request \(400\): .*Function tools"):
+        call_llm([{"role": "user", "content": "hi"}], CONFIG, client=client, backoff_seconds=0)
+    assert len(client.calls) == 1
+
+
 def test_call_llm_rejects_empty_messages():
     with pytest.raises(LLMError, match="must not be empty"):
         call_llm([], CONFIG, client=FakeClient([]))
 
 
-
 @pytest.fixture
 def clean_env(monkeypatch):
     monkeypatch.setattr("startscore.config.load_dotenv", lambda *args, **kwargs: None)
-    for name in ("LLM_API_KEY", "LLM_MODEL", "LLM_TIMEOUT"):
+    for name in ("LLM_API_KEY", "LLM_MODEL", "LLM_TIMEOUT", "LLM_REASONING_EFFORT"):
         monkeypatch.delenv(name, raising=False)
     return monkeypatch
 
@@ -113,7 +123,12 @@ def test_load_config_requires_api_key(clean_env):
 def test_load_config_uses_defaults(clean_env):
     clean_env.setenv("LLM_API_KEY", "abc")
     config = load_config()
-    assert (config.api_key, config.model, config.timeout) == ("abc", "gpt-5.6-luna", 30.0)
+    assert (config.api_key, config.model, config.timeout, config.reasoning_effort) == (
+        "abc",
+        "gpt-5.6-luna",
+        30.0,
+        "none",
+    )
 
 
 def test_load_config_rejects_bad_timeout(clean_env):
@@ -123,6 +138,17 @@ def test_load_config_rejects_bad_timeout(clean_env):
         load_config()
 
 
+def test_load_config_reads_reasoning_effort(clean_env):
+    clean_env.setenv("LLM_API_KEY", "abc")
+    clean_env.setenv("LLM_REASONING_EFFORT", " Low ")
+    assert load_config().reasoning_effort == "low"
+
+
+def test_load_config_rejects_unknown_reasoning_effort(clean_env):
+    clean_env.setenv("LLM_API_KEY", "abc")
+    clean_env.setenv("LLM_REASONING_EFFORT", "extreme")
+    with pytest.raises(ConfigError, match="LLM_REASONING_EFFORT"):
+        load_config()
 
 
 def test_cli_prints_error_without_api_key(clean_env, capsys):

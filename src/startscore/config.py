@@ -1,5 +1,3 @@
-"""Read settings from environment variables (and an optional .env file)."""
-
 import os
 from dataclasses import dataclass
 
@@ -7,10 +5,12 @@ from dotenv import load_dotenv
 
 DEFAULT_MODEL = "gpt-5.6-luna"
 DEFAULT_TIMEOUT = 30.0
+DEFAULT_REASONING_EFFORT = "none"
+REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")
 
 
 class ConfigError(Exception):
-    """Raised when a required setting is missing or invalid."""
+    pass
 
 
 @dataclass(frozen=True)
@@ -18,11 +18,11 @@ class Config:
     api_key: str
     model: str
     timeout: float
+    reasoning_effort: str = DEFAULT_REASONING_EFFORT
 
 
 def load_config() -> Config:
-    """Build a Config from the environment. Fails early with a clear message."""
-    load_dotenv()  
+    load_dotenv()
 
     api_key = os.getenv("LLM_API_KEY", "").strip()
     if not api_key:
@@ -40,4 +40,9 @@ def load_config() -> Config:
     if timeout <= 0:
         raise ConfigError("LLM_TIMEOUT must be greater than 0.")
 
-    return Config(api_key=api_key, model=model, timeout=timeout)
+    effort = os.getenv("LLM_REASONING_EFFORT", "").strip().lower() or DEFAULT_REASONING_EFFORT
+    if effort not in REASONING_EFFORTS:
+        allowed = ", ".join(REASONING_EFFORTS)
+        raise ConfigError(f"LLM_REASONING_EFFORT must be one of: {allowed}.")
+
+    return Config(api_key=api_key, model=model, timeout=timeout, reasoning_effort=effort)

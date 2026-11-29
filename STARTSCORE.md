@@ -2,7 +2,7 @@
 
 An LLM agent that evaluates technology startups with tools. Educational project for CSS 4007 (level C). It uses mock data only. The results are not investment advice.
 
-**Status (week 12):** the LLM client works. Mock data, data loading, the two data functions, and the scoring rules are ready and tested. The tools for the model and the agent loop are planned for weeks 13–14. See `reports/proposal.md` for the full plan.
+**Status (week 12):** the model can choose a tool, the program validates the arguments and runs the tool on the mock data, and the command line shows the tool call and its result. Sending the result back to the model for a final answer, and the full error handling, are planned for week 14. Logging is planned for week 15. See `reports/proposal.md` for the full plan.
 
 ## Setup
 
@@ -24,7 +24,7 @@ Open `.env` and put your API key in `LLM_API_KEY`. The `.env` file is in `.gitig
 | `LLM_MODEL` | Model name | `gpt-5.6-luna` |
 | `LLM_TIMEOUT` | Seconds to wait for one API call | `30` |
 
-The data commands below do not need an API key.
+The lookup commands below do not need an API key.
 
 ## Run
 
@@ -42,10 +42,10 @@ macOS / Linux: write `PYTHONPATH=src` before each command.
 
 | Command | What it does |
 |---------|--------------|
-| `startscore.cli "question"` | Sends one question to the model (no tools yet) |
-| `startscore.lookup startup ID` | Shows the profile of a startup |
-| `startscore.lookup market SECTOR` | Shows market data for a sector |
-| `startscore.lookup score ID` | Shows scores for four criteria and the weighted total |
+| `startscore.cli "question"` | The model chooses a tool (or none). The program runs it and prints the tool name, the arguments, and the result |
+| `startscore.lookup startup ID` | Shows the profile of a startup (no model) |
+| `startscore.lookup market SECTOR` | Shows market data for a sector (no model) |
+| `startscore.lookup score ID` | Shows scores for four criteria and the weighted total (no model) |
 
 ## Test
 
@@ -54,6 +54,38 @@ python -m pytest
 ```
 
 The tests use a fake client and local files, so they do not call the API and do not need a key.
+
+## Agent flow (week 13)
+
+1. `run_agent` sends the question, a system prompt, and the four tool schemas to the model.
+2. If the model returns no tool call, its text is the answer.
+3. If the model returns tool calls, each one goes through these steps: parse the JSON arguments, validate them, run the tool, collect the result. A wrong call gives an error result and does not crash the program.
+4. The command line prints every tool call with its result.
+
+The system prompt contains the list of known startups (id, name, sector), so the model can turn a name like "NovaPay" into the id `S001`. It also says to never invent data.
+
+## Tools
+
+| Tool | Arguments | Returns |
+|------|-----------|---------|
+| `get_startup_info` | `startup_id` | The profile of a startup |
+| `get_market_data` | `sector` | Market size, yearly growth, number of competitors |
+| `score_startup` | `startup_id`, optional `criteria` (list of `team`, `market`, `traction`, `product`) | Score for each criterion and a weighted total. With `criteria`, the weights are rescaled so that they add up to 1 |
+| `compare_startups` | `startup_id_a`, `startup_id_b` | Scores and totals of both, the difference for each criterion (A minus B), and the winner (or `tie`) |
+
+Unknown ids or sectors return `{"error": ...}` with the list of known values.
+
+## Argument validation
+
+`validate_tool_args` checks the arguments from the model before any tool runs:
+
+- the tool exists;
+- the arguments are a JSON object;
+- all required arguments are present, and there are no extra ones;
+- strings are not empty, and `criteria` is a non-empty list of known criteria without duplicates;
+- in `compare_startups`, the two ids are different (case and spaces are ignored).
+
+A failed check raises `ToolArgumentError`. `run_tool` turns it into `{"error": ...}`.
 
 ## Data
 
@@ -78,19 +110,25 @@ Each criterion gets 0–10 points. The total is the weighted sum (0–10), round
 | File | Purpose |
 |------|---------|
 | `src/startscore/config.py` | Reads settings from environment variables; fails early if the key is missing |
-| `src/startscore/llm_client.py` | `call_llm()`: sends messages to the model, retries temporary errors, raises `LLMError` for the rest, returns a plain dict |
-| `src/startscore/cli.py` | One question to the model from the command line |
+| `src/startscore/llm_client.py` | `call_llm()`: sends messages and tool schemas to the model, retries temporary errors, raises `LLMError` for the rest, returns a plain dict |
+| `src/startscore/cli.py` | Command line: question to the agent, prints tool calls and results |
 | `src/startscore/data_loader.py` | `load_data()`: reads and checks the JSON files |
-| `src/startscore/tools.py` | `get_startup_info()` and `get_market_data()`: return data or an error dict |
+| `src/startscore/tools.py` | The four tools: `get_startup_info`, `get_market_data`, `score_startup`, `compare_startups` |
 | `src/startscore/scoring.py` | Scoring rules: `team_score`, `market_score`, `traction_score`, `product_score`, `evaluate` |
 | `src/startscore/lookup.py` | Command line to look at data and scores without the model |
-| `tests/` | `test_llm_client.py`, `test_data_loader.py`, `test_tools.py`, `test_scoring.py` |
+| `tests/` | `test_llm_client.py`, `test_data_loader.py`, `test_scoring.py`, `test_tools.py`, `test_score_compare.py`, `test_validation.py`, `test_tool_runner.py`, `test_agent.py` |
+| `src/startscore/tool_schemas.py` | The descriptions of the four tools that are sent to the model |
+| `src/startscore/validation.py` | `parse_tool_arguments`, `validate_tool_args`, `ToolArgumentError` |
+| `src/startscore/tool_runner.py` | `run_tool`: validates, runs a tool, and returns errors as data |
+| `src/startscore/agent.py` | `run_agent` and the system prompt |
 
 ## Design decisions
 
 - **One wrapper for the API.** The rest of the code sees only a plain dict and one error type (`LLMError`). A fake client replaces the real one in tests.
 - **Own retry loop.** Temporary errors (network, 429, 5xx) are retried with waits of 1s, 2s, 4s. Authentication errors and bad requests are not retried, because trying again cannot fix them.
-- **Tool call arguments stay a raw string.** The model can send wrong arguments, so week 13 will parse and validate them before any tool runs.
 - **Data is separate from code.** Startups live in JSON files and are validated once, in one place.
 - **Errors are values, not crashes.** The data functions return `{"error": ...}` for unknown ids or sectors. The agent can read the error and tell the user, and it cannot invent data.
 - **Scoring is plain Python.** The same data always gives the same score, so every number can be checked by hand and tested. The model only chooses the tool and explains the result.
+- **The model chooses the tool.** The code has no keyword matching. The model gets the tool descriptions and decides.
+- **Do not trust the model's arguments.** The arguments come as a JSON string. They are parsed and validated before any tool runs.
+- **Schemas, validation, and tools are separate files.** The schema is the text for the model, the validation protects the program, and the tool does the work. Each can be tested alone.

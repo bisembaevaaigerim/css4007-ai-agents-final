@@ -1,9 +1,3 @@
-"""Thin wrapper around the OpenAI chat API.
-
-Why a wrapper? The rest of the project (agent loop, tests) only sees plain
-dicts and one error type. Retries, timeouts, and API details stay here.
-"""
-
 import time
 
 import openai
@@ -12,13 +6,13 @@ from startscore.config import Config
 
 
 class LLMError(Exception):
-    """Raised when the LLM call fails and cannot be recovered."""
+    pass
 
 
 _RETRYABLE = (
-    openai.APIConnectionError, 
-    openai.RateLimitError, 
-    openai.InternalServerError, 
+    openai.APIConnectionError,
+    openai.RateLimitError,
+    openai.InternalServerError,
 )
 
 
@@ -34,20 +28,15 @@ def call_llm(
     max_retries: int = 3,
     backoff_seconds: float = 1.0,
 ) -> dict:
-    """Send messages (and optional tool schemas) to the model.
-
-    Returns a plain dict:
-        {"content": str | None, "tool_calls": [{"id", "name", "arguments"}]}
-    ``arguments`` is the raw JSON string from the model. It is NOT trusted yet:
-    week 13 will parse and validate it before running any tool.
-
-    Raises LLMError if all attempts fail or the error is not temporary.
-    """
     if not messages:
         raise LLMError("messages must not be empty.")
 
     client = client or make_client(config)
-    kwargs = {"model": config.model, "messages": messages}
+    kwargs = {
+        "model": config.model,
+        "messages": messages,
+        "reasoning_effort": config.reasoning_effort,
+    }
     if tools:
         kwargs["tools"] = tools
 
@@ -59,11 +48,13 @@ def call_llm(
         except _RETRYABLE as error:
             last_error = error
             if attempt < max_retries:
-                time.sleep(backoff_seconds * 2 ** (attempt - 1))  
+                time.sleep(backoff_seconds * 2 ** (attempt - 1))
         except openai.AuthenticationError as error:
             raise LLMError("Authentication failed. Check LLM_API_KEY.") from error
         except openai.APIStatusError as error:
-            raise LLMError(f"The API rejected the request ({error.status_code}).") from error
+            raise LLMError(
+                f"The API rejected the request ({error.status_code}): {error.message}"
+            ) from error
 
     raise LLMError(
         f"LLM request failed after {max_retries} attempts: {type(last_error).__name__}."
