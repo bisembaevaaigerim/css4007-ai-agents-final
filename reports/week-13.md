@@ -13,21 +13,21 @@
 
 ## Important Commits
 
-- Commit hash: (add after push)
+- Commit hash: 93bbae1
 - Description: Add score_startup and compare_startups tools
-- Link: (add the GitHub commit link)
+- Link: https://github.com/bisembaevaaigerim/css4007-ai-agents-final/commit/93bbae1
 
-- Commit hash: (add after push)
+- Commit hash: 401454e
 - Description: Add tool schemas and argument validation
-- Link: (add the GitHub commit link)
+- Link: https://github.com/bisembaevaaigerim/css4007-ai-agents-final/commit/401454e
 
-- Commit hash: (add after push)
+- Commit hash: 5db5873
 - Description: Add run_tool with validation and error results
-- Link: (add the GitHub commit link)
+- Link: https://github.com/bisembaevaaigerim/css4007-ai-agents-final/commit/5db5873
 
-- Commit hash: (add after push)
-- Description: Add agent with LLM tool selection, command line output, and documentation
-- Link: (add the GitHub commit link)
+- Commit hash: f9bb430
+- Description: Add agent with LLM tool selection and fix the API call for tools
+- Link: https://github.com/bisembaevaaigerim/css4007-ai-agents-final/commit/f9bb430
 
 ## Current Functionality
 
