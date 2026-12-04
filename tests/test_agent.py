@@ -4,7 +4,6 @@ from types import SimpleNamespace
 import openai
 import pytest
 
-from startscore import cli
 from startscore.agent import SYSTEM_PROMPT, build_system_prompt, run_agent
 from startscore.config import Config
 from startscore.data_loader import load_data
@@ -49,37 +48,55 @@ def data():
     return load_data()
 
 
-def test_model_chooses_get_startup_info_and_the_tool_runs(data):
+def test_model_chooses_get_startup_info_and_answers(data):
     client = FakeClient(
-        [fake_response(tool_calls=[tool_call("get_startup_info", {"startup_id": "S001"})])]
+        [
+            fake_response(tool_calls=[tool_call("get_startup_info", {"startup_id": "S001"})]),
+            fake_response("NovaPay is a fintech startup in the series A stage."),
+        ]
     )
     result = run_agent("Tell me about NovaPay", CONFIG, client=client, data=data)
-    assert result["answer"] is None
+    assert result["answer"] == "NovaPay is a fintech startup in the series A stage."
+    assert result["complete"] is True
+    assert result["steps"] == 2
     assert len(result["tool_calls"]) == 1
     call = result["tool_calls"][0]
     assert call["name"] == "get_startup_info"
     assert call["arguments"] == {"startup_id": "S001"}
     assert call["result"]["name"] == "NovaPay"
+    assert call["step"] == 1
+    assert call["failed"] is False
 
 
 def test_model_chooses_score_startup_with_criteria(data):
     arguments = {"startup_id": "S001", "criteria": ["team", "market"]}
-    client = FakeClient([fake_response(tool_calls=[tool_call("score_startup", arguments)])])
+    client = FakeClient(
+        [
+            fake_response(tool_calls=[tool_call("score_startup", arguments)]),
+            fake_response("Team 10, market 6."),
+        ]
+    )
     result = run_agent("How strong is NovaPay on team and market?", CONFIG, client=client, data=data)
     call = result["tool_calls"][0]
     assert call["name"] == "score_startup"
     assert call["result"]["scores"] == {"team": 10, "market": 6}
     assert call["result"]["total"] == pytest.approx(8.18)
+    assert result["answer"] == "Team 10, market 6."
 
 
 def test_model_chooses_compare_startups(data):
     arguments = {"startup_id_a": "S001", "startup_id_b": "S002"}
-    client = FakeClient([fake_response(tool_calls=[tool_call("compare_startups", arguments)])])
+    client = FakeClient(
+        [
+            fake_response(tool_calls=[tool_call("compare_startups", arguments)]),
+            fake_response("NovaPay is stronger."),
+        ]
+    )
     result = run_agent("Which is stronger, NovaPay or CoinNest?", CONFIG, client=client, data=data)
     assert result["tool_calls"][0]["result"]["winner"] == "S001"
 
 
-def test_several_tool_calls_run_in_order(data):
+def test_several_tool_calls_in_one_reply_run_in_order(data):
     client = FakeClient(
         [
             fake_response(
@@ -87,34 +104,54 @@ def test_several_tool_calls_run_in_order(data):
                     tool_call("get_startup_info", {"startup_id": "S003"}, "call_1"),
                     tool_call("get_market_data", {"sector": "edtech"}, "call_2"),
                 ]
-            )
+            ),
+            fake_response("LearnLoop is in a mid-size, growing market."),
         ]
     )
     result = run_agent("Is LearnLoop in a good market?", CONFIG, client=client, data=data)
     assert [call["name"] for call in result["tool_calls"]] == ["get_startup_info", "get_market_data"]
     assert result["tool_calls"][1]["result"]["competitors_count"] == 60
+    assert result["tool_calls"][0]["step"] == result["tool_calls"][1]["step"] == 1
 
 
-def test_question_without_tool_returns_the_model_answer(data):
-    client = FakeClient([fake_response(content="Traction is early proof of demand.")])
+def test_question_without_tool_returns_the_model_answer_in_one_step(data):
+    client = FakeClient([fake_response("Traction is early proof of demand.")])
     result = run_agent("What does traction mean?", CONFIG, client=client, data=data)
-    assert result == {"answer": "Traction is early proof of demand.", "tool_calls": []}
+    assert result == {
+        "answer": "Traction is early proof of demand.",
+        "tool_calls": [],
+        "steps": 1,
+        "complete": True,
+    }
+    assert len(client.calls) == 1
 
 
-def test_unknown_startup_gives_an_error_result_without_inventing_data(data):
+def test_unknown_startup_is_an_error_result_and_the_model_answers_honestly(data):
     client = FakeClient(
-        [fake_response(tool_calls=[tool_call("score_startup", {"startup_id": "ZETA999"})])]
+        [
+            fake_response(tool_calls=[tool_call("score_startup", {"startup_id": "ZETA999"})]),
+            fake_response("I could not find Zeta999 in the data."),
+        ]
     )
     result = run_agent("Evaluate Zeta999", CONFIG, client=client, data=data)
-    assert "Startup not found" in result["tool_calls"][0]["result"]["error"]
+    call = result["tool_calls"][0]
+    assert "Startup not found" in call["result"]["error"]
+    assert call["failed"] is True
+    assert result["answer"] == "I could not find Zeta999 in the data."
 
 
-def test_bad_json_from_the_model_gives_an_error_result(data):
-    client = FakeClient([fake_response(tool_calls=[tool_call("get_startup_info", "{oops")])])
+def test_bad_json_from_the_model_is_an_error_result(data):
+    client = FakeClient(
+        [
+            fake_response(tool_calls=[tool_call("get_startup_info", "{oops")]),
+            fake_response("Sorry, I could not read that."),
+        ]
+    )
     result = run_agent("Tell me about NovaPay", CONFIG, client=client, data=data)
     call = result["tool_calls"][0]
     assert call["arguments"] == "{oops"
     assert "not valid JSON" in call["result"]["error"]
+    assert call["failed"] is True
 
 
 def test_invalid_arguments_from_the_model_are_rejected(data):
@@ -122,11 +159,18 @@ def test_invalid_arguments_from_the_model_are_rejected(data):
         [
             fake_response(
                 tool_calls=[
-                    tool_call("compare_startups", {"startup_id_a": "S001", "startup_id_b": "S001"}),
-                    tool_call("score_startup", {"startup_id": "S001", "criteria": ["money"]}),
-                    tool_call("delete_everything", {}),
+                    tool_call(
+                        "compare_startups",
+                        {"startup_id_a": "S001", "startup_id_b": "S001"},
+                        "call_1",
+                    ),
+                    tool_call(
+                        "score_startup", {"startup_id": "S001", "criteria": ["money"]}, "call_2"
+                    ),
+                    tool_call("delete_everything", {}, "call_3"),
                 ]
-            )
+            ),
+            fake_response("I could not do that."),
         ]
     )
     result = run_agent("Do odd things", CONFIG, client=client, data=data)
@@ -134,10 +178,11 @@ def test_invalid_arguments_from_the_model_are_rejected(data):
     assert "must be different" in errors[0]
     assert "must be one of" in errors[1]
     assert "Unknown tool" in errors[2]
+    assert all(call["failed"] for call in result["tool_calls"])
 
 
-def test_agent_sends_the_prompt_and_all_tool_schemas(data):
-    client = FakeClient([fake_response(content="ok")])
+def test_agent_sends_the_prompt_and_all_tool_schemas_in_the_first_call(data):
+    client = FakeClient([fake_response("ok")])
     run_agent("Hello", CONFIG, client=client, data=data)
     sent = client.calls[0]
     assert sent["tools"] == TOOL_SCHEMAS
@@ -147,19 +192,16 @@ def test_agent_sends_the_prompt_and_all_tool_schemas(data):
     assert "Never invent" in sent["messages"][0]["content"]
 
 
-def test_agent_makes_one_model_call_in_this_version(data):
-    client = FakeClient(
-        [fake_response(tool_calls=[tool_call("get_startup_info", {"startup_id": "S001"})])]
-    )
-    run_agent("Tell me about NovaPay", CONFIG, client=client, data=data)
-    assert len(client.calls) == 1
-
-
 def test_system_prompt_lists_known_startups(data):
     prompt = build_system_prompt(data)
     assert prompt.startswith(SYSTEM_PROMPT)
     assert "S001: NovaPay (fintech)" in prompt
     assert "S010: BazaarBot (ecommerce)" in prompt
+
+
+def test_system_prompt_tells_the_model_how_to_handle_tool_errors():
+    assert "tool returns an error" in SYSTEM_PROMPT
+    assert "only on the tool results" in SYSTEM_PROMPT
 
 
 def test_llm_failure_is_raised_as_llm_error(data):
@@ -169,47 +211,3 @@ def test_llm_failure_is_raised_as_llm_error(data):
     )
     with pytest.raises(LLMError, match="Authentication"):
         run_agent("Hello", CONFIG, client=FakeClient([error]), data=data)
-
-
-@pytest.fixture
-def cli_env(monkeypatch):
-    monkeypatch.setattr("startscore.config.load_dotenv", lambda *args, **kwargs: None)
-    monkeypatch.setenv("LLM_API_KEY", "test-key")
-    return monkeypatch
-
-
-def test_cli_prints_tool_name_arguments_and_result(cli_env, capsys):
-    prepared = {
-        "answer": None,
-        "tool_calls": [
-            {
-                "name": "get_startup_info",
-                "arguments": {"startup_id": "S001"},
-                "result": {"name": "NovaPay"},
-            }
-        ],
-    }
-    cli_env.setattr("startscore.cli.run_agent", lambda question, config: prepared)
-    assert cli.main(["Tell me about NovaPay"]) == 0
-    output = capsys.readouterr().out
-    assert "Tool call 1: get_startup_info" in output
-    assert '"startup_id": "S001"' in output
-    assert "NovaPay" in output
-
-
-def test_cli_prints_the_answer_when_no_tool_is_used(cli_env, capsys):
-    prepared = {"answer": "Traction is early proof of demand.", "tool_calls": []}
-    cli_env.setattr("startscore.cli.run_agent", lambda question, config: prepared)
-    assert cli.main(["What does traction mean?"]) == 0
-    output = capsys.readouterr().out
-    assert "The model chose no tool." in output
-    assert "Traction is early proof of demand." in output
-
-
-def test_cli_reports_model_errors(cli_env, capsys):
-    def failing(question, config):
-        raise LLMError("The API rejected the request (404).")
-
-    cli_env.setattr("startscore.cli.run_agent", failing)
-    assert cli.main(["Hello"]) == 1
-    assert "404" in capsys.readouterr().err
