@@ -12,17 +12,17 @@
 
 ## Important Commits
 
-- Commit hash: (add after push)
+- Commit hash: 3ce8496
 - Description: Add agent loop with tool results, tool error handling, and step limit
-- Link: (add the GitHub commit link)
+- Link: https://github.com/bisembaevaaigerim/css4007-ai-agents-final/commit/3ce8496
 
-- Commit hash: (add after push)
+- Commit hash: 901d806
 - Description: Show final answer and tool call status in the command line
-- Link: (add the GitHub commit link)
+- Link: https://github.com/bisembaevaaigerim/css4007-ai-agents-final/commit/901d806
 
-- Commit hash: (add after push)
+- Commit hash: 5523a7d
 - Description: Document the agent workflow and add the week 14 report
-- Link: (add the GitHub commit link)
+- Link: https://github.com/bisembaevaaigerim/css4007-ai-agents-final/commit/5523a7d
 
 ## Current Functionality
 
