@@ -2,7 +2,7 @@
 
 An LLM agent that evaluates technology startups with tools. Educational project for CSS 4007 (level C). It uses mock data only. The results are not investment advice.
 
-**Status (week 12):** the model can choose a tool, the program validates the arguments and runs the tool on the mock data, and the command line shows the tool call and its result. Sending the result back to the model for a final answer, and the full error handling, are planned for week 14. Logging is planned for week 15. See `reports/proposal.md` for the full plan.
+**Status (week 14):** the agent works end to end. The model chooses tools, the program validates the arguments and runs them, the results go back to the model, and the model writes the final answer. Tool errors go back to the model too. The agent stops after a limited number of steps. Retries for tool failures, logging, and more failure tests are planned for week 15. See `reports/proposal.md` for the full plan.
 
 ## Setup
 
@@ -42,7 +42,7 @@ macOS / Linux: write `PYTHONPATH=src` before each command.
 
 | Command | What it does |
 |---------|--------------|
-| `startscore.cli "question"` | The model chooses a tool (or none). The program runs it and prints the tool name, the arguments, and the result |
+| `startscore.cli "question"` | Runs the agent. Prints the final answer of the model, then every tool call with its step, status (ok or failed), arguments, and result. Exit code 1 if the model did not finish |
 | `startscore.lookup startup ID` | Shows the profile of a startup (no model) |
 | `startscore.lookup market SECTOR` | Shows market data for a sector (no model) |
 | `startscore.lookup score ID` | Shows scores for four criteria and the weighted total (no model) |
@@ -55,14 +55,21 @@ python -m pytest
 
 The tests use a fake client and local files, so they do not call the API and do not need a key.
 
-## Agent flow (week 13)
+## Agent flow (week 14)
 
-1. `run_agent` sends the question, a system prompt, and the four tool schemas to the model.
-2. If the model returns no tool call, its text is the answer.
-3. If the model returns tool calls, each one goes through these steps: parse the JSON arguments, validate them, run the tool, collect the result. A wrong call gives an error result and does not crash the program.
-4. The command line prints every tool call with its result.
+1. `run_agent` sends the question, a system prompt, and the four tool schemas to the model. This is step 1.
+2. If the model returns no tool call, its text is the final answer.
+3. If the model returns tool calls, each one goes through these steps: parse the JSON arguments, validate them, run the tool, collect the result.
+4. The assistant message and one `tool` message for every call (with the result as JSON) are added to the conversation, and the next step sends it to the model again.
+5. The loop repeats until the model gives a final answer, or until the step limit is reached (5 model requests by default).
 
-The system prompt contains the list of known startups (id, name, sector), so the model can turn a name like "NovaPay" into the id `S001`. It also says to never invent data.
+Tool errors are handled in the same way as results. A wrong call (bad JSON, unknown tool, wrong arguments, unknown startup) gives `{"error": ...}`. The error goes back to the model as the tool result. The model can correct the call or tell the user what is missing. The call is marked `failed` in the output.
+
+If the step limit is reached, the agent stops and returns `complete: False` and no answer. The command line prints "The model did not finish in N steps." and exits with code 1.
+
+`run_agent` returns a dict: `answer`, `tool_calls` (each with `step`, `name`, `arguments`, `result`, `failed`), `steps`, and `complete`.
+
+The system prompt contains the list of known startups (id, name, sector), so the model can turn a name like "NovaPay" into the id `S001`. It also says to never invent data, to base the answer only on the tool results, and what to do when a tool returns an error.
 
 ## Tools
 
@@ -111,16 +118,16 @@ Each criterion gets 0–10 points. The total is the weighted sum (0–10), round
 |------|---------|
 | `src/startscore/config.py` | Reads settings from environment variables; fails early if the key is missing |
 | `src/startscore/llm_client.py` | `call_llm()`: sends messages and tool schemas to the model, retries temporary errors, raises `LLMError` for the rest, returns a plain dict |
-| `src/startscore/cli.py` | Command line: question to the agent, prints tool calls and results |
+| `src/startscore/cli.py` | Command line: question to the agent, prints the final answer and the tool calls |
 | `src/startscore/data_loader.py` | `load_data()`: reads and checks the JSON files |
 | `src/startscore/tools.py` | The four tools: `get_startup_info`, `get_market_data`, `score_startup`, `compare_startups` |
 | `src/startscore/scoring.py` | Scoring rules: `team_score`, `market_score`, `traction_score`, `product_score`, `evaluate` |
 | `src/startscore/lookup.py` | Command line to look at data and scores without the model |
-| `tests/` | `test_llm_client.py`, `test_data_loader.py`, `test_scoring.py`, `test_tools.py`, `test_score_compare.py`, `test_validation.py`, `test_tool_runner.py`, `test_agent.py` |
+| `tests/` | `test_llm_client.py`, `test_data_loader.py`, `test_scoring.py`, `test_tools.py`, `test_score_compare.py`, `test_validation.py`, `test_tool_runner.py`, `test_agent.py`, `test_agent_loop.py`, `test_cli.py` |
 | `src/startscore/tool_schemas.py` | The descriptions of the four tools that are sent to the model |
 | `src/startscore/validation.py` | `parse_tool_arguments`, `validate_tool_args`, `ToolArgumentError` |
 | `src/startscore/tool_runner.py` | `run_tool`: validates, runs a tool, and returns errors as data |
-| `src/startscore/agent.py` | `run_agent` and the system prompt |
+| `src/startscore/agent.py` | `run_agent`: the loop with tool results, error handling, and the step limit; and the system prompt |
 
 ## Design decisions
 
@@ -132,3 +139,6 @@ Each criterion gets 0–10 points. The total is the weighted sum (0–10), round
 - **The model chooses the tool.** The code has no keyword matching. The model gets the tool descriptions and decides.
 - **Do not trust the model's arguments.** The arguments come as a JSON string. They are parsed and validated before any tool runs.
 - **Schemas, validation, and tools are separate files.** The schema is the text for the model, the validation protects the program, and the tool does the work. Each can be tested alone.
+- **The tool result goes back to the model.** The model writes the final answer, but the numbers in it come from the tool results. The system prompt says to base the answer only on them.
+- **Tool errors are data for the model.** An error is sent back as a normal tool result, so the model can fix a wrong call or say honestly that the data is missing.
+- **A step limit protects the loop.** A model that keeps calling tools cannot run forever. The limit is a parameter of `run_agent` (default 5).
