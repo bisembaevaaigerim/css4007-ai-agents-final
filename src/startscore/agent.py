@@ -2,12 +2,21 @@ import json
 
 from startscore.config import Config
 from startscore.data_loader import load_data
-from startscore.llm_client import call_llm
+from startscore.guardrails import CallGuard, check_question
+from startscore.llm_client import LLMError, call_llm
 from startscore.tool_runner import run_tool
 from startscore.tool_schemas import TOOL_SCHEMAS
 from startscore.validation import ToolArgumentError, parse_tool_arguments
 
 DEFAULT_MAX_STEPS = 5
+
+
+class AgentError(LLMError):
+    def __init__(self, message: str, tool_calls: list, steps: int):
+        super().__init__(message)
+        self.tool_calls = tool_calls
+        self.steps = steps
+
 
 SYSTEM_PROMPT = (
     "You are StartScore, an assistant that evaluates technology startups with tools. "
@@ -46,11 +55,14 @@ def _assistant_message(reply: dict) -> dict:
     }
 
 
-def _execute(call: dict, data: dict):
+def _execute(call: dict, data: dict, guard: CallGuard, step: int):
     try:
         arguments = parse_tool_arguments(call["arguments"])
     except ToolArgumentError as error:
         return call["arguments"], {"error": str(error)}
+    blocked = guard.check(step, call["name"], arguments)
+    if blocked:
+        return arguments, {"error": blocked}
     return arguments, run_tool(call["name"], arguments, data)
 
 
@@ -63,14 +75,19 @@ def run_agent(
 ) -> dict:
     if max_steps < 1:
         raise ValueError("max_steps must be at least 1")
+    question = check_question(question)
     data = data if data is not None else load_data()
+    guard = CallGuard()
     messages = [
         {"role": "system", "content": build_system_prompt(data)},
         {"role": "user", "content": question},
     ]
     executed = []
     for step in range(1, max_steps + 1):
-        reply = call_llm(messages, config, tools=TOOL_SCHEMAS, client=client)
+        try:
+            reply = call_llm(messages, config, tools=TOOL_SCHEMAS, client=client)
+        except LLMError as error:
+            raise AgentError(str(error), executed, step) from error
         if not reply["tool_calls"]:
             return {
                 "answer": reply["content"],
@@ -80,7 +97,7 @@ def run_agent(
             }
         messages.append(_assistant_message(reply))
         for call in reply["tool_calls"]:
-            arguments, result = _execute(call, data)
+            arguments, result = _execute(call, data, guard, step)
             executed.append(
                 {
                     "step": step,

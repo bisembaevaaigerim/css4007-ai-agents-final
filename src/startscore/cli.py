@@ -1,10 +1,12 @@
 import json
 import sys
 
-from startscore.agent import run_agent
+from startscore.agent import AgentError, run_agent
 from startscore.config import ConfigError, load_config
 from startscore.data_loader import DataError
+from startscore.guardrails import GuardrailError
 from startscore.llm_client import LLMError
+from startscore.tool_logger import log_tool_calls
 
 
 def format_result(result: dict) -> str:
@@ -12,6 +14,8 @@ def format_result(result: dict) -> str:
     if result["answer"]:
         lines.append("Answer:")
         lines.append(result["answer"])
+    elif result.get("error"):
+        lines.append(f"The request failed at step {result['steps']}: {result['error']}")
     elif result["complete"]:
         lines.append("The model returned an empty answer.")
     else:
@@ -40,9 +44,21 @@ def main(argv: list[str]) -> int:
     try:
         config = load_config()
         result = run_agent(question, config)
-    except (ConfigError, LLMError, DataError) as error:
+    except AgentError as error:
+        log_tool_calls(question, error.tool_calls)
+        failed = {
+            "answer": None,
+            "tool_calls": error.tool_calls,
+            "steps": error.steps,
+            "complete": False,
+            "error": str(error),
+        }
+        print(format_result(failed))
+        return 1
+    except (ConfigError, LLMError, DataError, GuardrailError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
+    log_tool_calls(question, result["tool_calls"])
     print(format_result(result))
     return 0 if result["complete"] else 1
 
