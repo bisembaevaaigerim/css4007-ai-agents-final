@@ -1,6 +1,19 @@
 import json
+import re
 
 from startscore.tool_schemas import TOOL_SCHEMAS_BY_NAME
+
+MAX_STRING_LENGTH = 100
+
+ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,20}")
+SECTOR_PATTERN = re.compile(r"[A-Za-z][A-Za-z _-]{0,29}")
+
+FORMAT_RULES = {
+    "startup_id": (ID_PATTERN, "letters, digits, '-' or '_' (up to 20 characters)"),
+    "startup_id_a": (ID_PATTERN, "letters, digits, '-' or '_' (up to 20 characters)"),
+    "startup_id_b": (ID_PATTERN, "letters, digits, '-' or '_' (up to 20 characters)"),
+    "sector": (SECTOR_PATTERN, "letters, spaces, '-' or '_' (up to 30 characters)"),
+}
 
 
 class ToolArgumentError(Exception):
@@ -28,6 +41,10 @@ def _check_value(tool_name: str, name: str, value, spec: dict) -> None:
     if kind == "string":
         if not isinstance(value, str) or not value.strip():
             raise ToolArgumentError(f"{tool_name}: '{name}' must be a non-empty string")
+        if len(value) > MAX_STRING_LENGTH:
+            raise ToolArgumentError(
+                f"{tool_name}: '{name}' is too long (more than {MAX_STRING_LENGTH} characters)"
+            )
         if "enum" in spec and value not in spec["enum"]:
             allowed = ", ".join(spec["enum"])
             raise ToolArgumentError(f"{tool_name}: '{name}' must be one of: {allowed}")
@@ -40,6 +57,15 @@ def _check_value(tool_name: str, name: str, value, spec: dict) -> None:
             _check_value(tool_name, name, item, spec["items"])
         if spec.get("uniqueItems") and len(set(value)) != len(value):
             raise ToolArgumentError(f"{tool_name}: '{name}' must not contain duplicates")
+
+
+def _check_format(tool_name: str, name: str, value) -> None:
+    rule = FORMAT_RULES.get(name)
+    if rule is None or not isinstance(value, str):
+        return
+    pattern, description = rule
+    if not pattern.fullmatch(value.strip()):
+        raise ToolArgumentError(f"{tool_name}: '{name}' must use {description}")
 
 
 def validate_tool_args(tool_name, args) -> dict:
@@ -58,6 +84,7 @@ def validate_tool_args(tool_name, args) -> dict:
         raise ToolArgumentError(f"{tool_name}: unexpected argument(s): {', '.join(extra)}")
     for name, value in args.items():
         _check_value(tool_name, name, value, properties[name])
+        _check_format(tool_name, name, value)
     if tool_name == "compare_startups":
         first = args["startup_id_a"].strip().upper()
         second = args["startup_id_b"].strip().upper()
