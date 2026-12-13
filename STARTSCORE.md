@@ -2,7 +2,8 @@
 
 An LLM agent that evaluates technology startups with tools. Educational project for CSS 4007 (level C). It uses mock data only. The results are not investment advice.
 
-**Status (week 14):** the agent works end to end. The model chooses tools, the program validates the arguments and runs them, the results go back to the model, and the model writes the final answer. Tool errors go back to the model too. The agent stops after a limited number of steps. Retries for tool failures, logging, and more failure tests are planned for week 15. See `reports/proposal.md` for the full plan.
+**Status (week 15):** the agent works end to end. The model chooses tools, the program validates the arguments and runs them, the results go back to the model, and the model writes the final answer. Tool errors go back to the model too. The agent stops after a limited number of steps. See `reports/proposal.md` for the full plan.
+The agent now handles API failures, blocks bad input and repeated calls, and logs every tool call. See `RELIABILITY.md` for the test results.
 
 ## Setup
 
@@ -42,7 +43,7 @@ macOS / Linux: write `PYTHONPATH=src` before each command.
 
 | Command | What it does |
 |---------|--------------|
-| `startscore.cli "question"` | Runs the agent. Prints the final answer of the model, then every tool call with its step, status (ok or failed), arguments, and result. Exit code 1 if the model did not finish |
+| `startscore.cli "question"` | Runs the agent. Prints the final answer of the model, then every tool call with its step, status (ok or failed), arguments, and result. Exit code 1 if the model did not finish or the request failed. Writes the tool calls to logs/tool_calls.jsonl |
 | `startscore.lookup startup ID` | Shows the profile of a startup (no model) |
 | `startscore.lookup market SECTOR` | Shows market data for a sector (no model) |
 | `startscore.lookup score ID` | Shows scores for four criteria and the weighted total (no model) |
@@ -71,6 +72,14 @@ If the step limit is reached, the agent stops and returns `complete: False` and 
 
 The system prompt contains the list of known startups (id, name, sector), so the model can turn a name like "NovaPay" into the id `S001`. It also says to never invent data, to base the answer only on the tool results, and what to do when a tool returns an error.
 
+## Reliability and guardrails (week 15)
+
+- **API failures.** `call_llm` retries temporary errors (network, timeout, 429, 5xx). If the API still fails, `run_agent` raises `AgentError` (a kind of `LLMError`). It keeps the tool calls that already worked, and the command line prints and logs them.
+- **Question check.** `check_question` rejects an empty question, a question over 500 characters, and control characters, before any API call.
+- **Call guard.** `CallGuard` blocks a repeated identical tool call and more than 4 tool calls in one step. A blocked call gets an error result, so the model can still answer.
+- **Log.** Every tool call is written as one JSON line to `logs/tool_calls.jsonl`. A log error does not stop the agent.
+- **Test results.** See `RELIABILITY.md`.
+
 ## Tools
 
 | Tool | Arguments | Returns |
@@ -90,7 +99,9 @@ Unknown ids or sectors return `{"error": ...}` with the list of known values.
 - the arguments are a JSON object;
 - all required arguments are present, and there are no extra ones;
 - strings are not empty, and `criteria` is a non-empty list of known criteria without duplicates;
-- in `compare_startups`, the two ids are different (case and spaces are ignored).
+- in `compare_startups`, the two ids are different (case and spaces are ignored)
+- ids use only letters, digits, `-` and `_` (up to 20 characters), and sectors use only letters, spaces, `-` and `_` (up to 30 characters);
+- every string is at most 100 characters long
 
 A failed check raises `ToolArgumentError`. `run_tool` turns it into `{"error": ...}`.
 
@@ -123,11 +134,13 @@ Each criterion gets 0–10 points. The total is the weighted sum (0–10), round
 | `src/startscore/tools.py` | The four tools: `get_startup_info`, `get_market_data`, `score_startup`, `compare_startups` |
 | `src/startscore/scoring.py` | Scoring rules: `team_score`, `market_score`, `traction_score`, `product_score`, `evaluate` |
 | `src/startscore/lookup.py` | Command line to look at data and scores without the model |
-| `tests/` | `test_llm_client.py`, `test_data_loader.py`, `test_scoring.py`, `test_tools.py`, `test_score_compare.py`, `test_validation.py`, `test_tool_runner.py`, `test_agent.py`, `test_agent_loop.py`, `test_cli.py` |
+| `tests/` | `test_llm_client.py`, `test_data_loader.py`, `test_scoring.py`, `test_tools.py`, `test_score_compare.py`, `test_validation.py`, `test_tool_runner.py`, `test_agent.py`, `test_agent_loop.py`, `test_cli.py`, `test_failure_handling.py`, `test_guardrails.py`, `test_agent_guardrails.py`, `test_validation_limits.py`, `test_tool_logging.py`, `conftest.py` |
 | `src/startscore/tool_schemas.py` | The descriptions of the four tools that are sent to the model |
 | `src/startscore/validation.py` | `parse_tool_arguments`, `validate_tool_args`, `ToolArgumentError` |
 | `src/startscore/tool_runner.py` | `run_tool`: validates, runs a tool, and returns errors as data |
 | `src/startscore/agent.py` | `run_agent`: the loop with tool results, error handling, and the step limit; and the system prompt |
+| `src/startscore/guardrails.py` | `check_question` and `CallGuard`: checks of the question and of repeated or too many tool calls |
+| `src/startscore/tool_logger.py` | `log_tool_calls`: writes every tool call to `logs/tool_calls.jsonl` |
 
 ## Design decisions
 
@@ -142,3 +155,6 @@ Each criterion gets 0–10 points. The total is the weighted sum (0–10), round
 - **The tool result goes back to the model.** The model writes the final answer, but the numbers in it come from the tool results. The system prompt says to base the answer only on them.
 - **Tool errors are data for the model.** An error is sent back as a normal tool result, so the model can fix a wrong call or say honestly that the data is missing.
 - **A step limit protects the loop.** A model that keeps calling tools cannot run forever. The limit is a parameter of `run_agent` (default 5).
+- **Keep the work that is done.** When the API fails, `AgentError` carries the finished tool calls. `AgentError` is a subclass of `LLMError`, so the old error handling still works.
+- **Guardrails return errors, not exceptions.** A blocked tool call gets an error result, because the API needs an answer for every call id and the model can still write an answer.
+- **The log must never stop the agent.** A write error is ignored, and tests write the log to a temporary folder.
