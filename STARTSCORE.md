@@ -2,8 +2,8 @@
 
 An LLM agent that evaluates technology startups with tools. Educational project for CSS 4007 (level C). It uses mock data only. The results are not investment advice.
 
-**Status (week 15):** the agent works end to end. The model chooses tools, the program validates the arguments and runs them, the results go back to the model, and the model writes the final answer. Tool errors go back to the model too. The agent stops after a limited number of steps. See `reports/proposal.md` for the full plan.
-The agent now handles API failures, blocks bad input and repeated calls, and logs every tool call. See `RELIABILITY.md` for the test results.
+**Status (week 16):** the agent works end to end. The model chooses tools, the program validates the arguments and runs them, the results go back to the model, and the model writes the final answer. Tool errors go back to the model too. The agent stops after a limited number of steps. See `reports/proposal.md` for the full plan.
+The agent now handles API failures, blocks bad input and repeated calls, and logs every tool call. See `RELIABILITY.md` the reliability tests and `reports/evaluation-report.md` for the evaluation with the real model (10 of 10 questions passed).
 
 ## Setup
 
@@ -72,6 +72,13 @@ If the step limit is reached, the agent stops and returns `complete: False` and 
 
 The system prompt contains the list of known startups (id, name, sector), so the model can turn a name like "NovaPay" into the id `S001`. It also says to never invent data, to base the answer only on the tool results, and what to do when a tool returns an error.
 
+## Evaluation (week 16)
+
+- **Questions.** `EVALUATION.md` has 10 questions with expected tools and numbers. They were committed before the run.
+- **Method.** The questions run with the real model. For every answer I check by hand: the tool and its arguments, the numbers against the tool result, and no invented data.
+- **Result.** 10 of 10 questions passed. See `reports/evaluation-report.md`.
+- **Improvement.** Two rules were added to the system prompt: call only the tools that the question needs, and refuse a wrong value and give the real data. The first rule reduced extra tool calls in most runs. The second did not change the behavior. It is a known limitation.
+
 ## Reliability and guardrails (week 15)
 
 - **API failures.** `call_llm` retries temporary errors (network, timeout, 429, 5xx). If the API still fails, `run_agent` raises `AgentError` (a kind of `LLMError`). It keeps the tool calls that already worked, and the command line prints and logs them.
@@ -134,7 +141,7 @@ Each criterion gets 0–10 points. The total is the weighted sum (0–10), round
 | `src/startscore/tools.py` | The four tools: `get_startup_info`, `get_market_data`, `score_startup`, `compare_startups` |
 | `src/startscore/scoring.py` | Scoring rules: `team_score`, `market_score`, `traction_score`, `product_score`, `evaluate` |
 | `src/startscore/lookup.py` | Command line to look at data and scores without the model |
-| `tests/` | `test_llm_client.py`, `test_data_loader.py`, `test_scoring.py`, `test_tools.py`, `test_score_compare.py`, `test_validation.py`, `test_tool_runner.py`, `test_agent.py`, `test_agent_loop.py`, `test_cli.py`, `test_failure_handling.py`, `test_guardrails.py`, `test_agent_guardrails.py`, `test_validation_limits.py`, `test_tool_logging.py`, `conftest.py` |
+| `tests/` | `test_llm_client.py`, `test_data_loader.py`, `test_scoring.py`, `test_tools.py`, `test_score_compare.py`, `test_validation.py`, `test_tool_runner.py`, `test_agent.py`, `test_agent_loop.py`, `test_cli.py`, `test_failure_handling.py`, `test_guardrails.py`, `test_agent_guardrails.py`, `test_validation_limits.py`, `test_tool_logging.py`, `test_system_prompt.py`, `conftest.py` |
 | `src/startscore/tool_schemas.py` | The descriptions of the four tools that are sent to the model |
 | `src/startscore/validation.py` | `parse_tool_arguments`, `validate_tool_args`, `ToolArgumentError` |
 | `src/startscore/tool_runner.py` | `run_tool`: validates, runs a tool, and returns errors as data |
@@ -158,3 +165,4 @@ Each criterion gets 0–10 points. The total is the weighted sum (0–10), round
 - **Keep the work that is done.** When the API fails, `AgentError` carries the finished tool calls. `AgentError` is a subclass of `LLMError`, so the old error handling still works.
 - **Guardrails return errors, not exceptions.** A blocked tool call gets an error result, because the API needs an answer for every call id and the model can still write an answer.
 - **The log must never stop the agent.** A write error is ignored, and tests write the log to a temporary folder.
+- **Test the change, not only the idea.** A change of the system prompt is checked with repeated runs of the real model, because the model does not answer the same way every time. A rule that does not help is kept as a known limitation.
