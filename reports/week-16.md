@@ -20,9 +20,9 @@
 - Description: Tell the model to call only the tools that it needs
 - Link: https://github.com/bisembaevaaigerim/css4007-ai-agents-final/commit/4452e1c
 
-- Commit hash: (add after push)
+- Commit hash: 5c10152
 - Description: Add the evaluation report and update the documentation
-- Link: (add the GitHub commit link)
+- Link: https://github.com/bisembaevaaigerim/css4007-ai-agents-final/commit/5c10152
 
 ## Current Functionality
 
