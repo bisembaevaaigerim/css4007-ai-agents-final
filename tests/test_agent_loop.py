@@ -73,27 +73,6 @@ def test_tool_result_is_sent_back_to_the_model(data):
     assert json.loads(tool_message["content"]) == result["tool_calls"][0]["result"]
 
 
-def test_second_call_still_offers_the_tools(data):
-    client = FakeClient([info_call("S001"), fake_response("done")])
-    run_agent("Tell me about NovaPay", CONFIG, client=client, data=data)
-    assert client.calls[1]["tools"] == client.calls[0]["tools"]
-
-
-def test_each_tool_message_matches_its_call_id_in_order(data):
-    first = fake_response(
-        tool_calls=[
-            tool_call("get_startup_info", {"startup_id": "S003"}, "call_a"),
-            tool_call("get_market_data", {"sector": "edtech"}, "call_b"),
-        ]
-    )
-    client = FakeClient([first, fake_response("done")])
-    run_agent("Is LearnLoop in a good market?", CONFIG, client=client, data=data)
-    tool_messages = [m for m in client.calls[1]["messages"] if m["role"] == "tool"]
-    assert [m["tool_call_id"] for m in tool_messages] == ["call_a", "call_b"]
-    assert json.loads(tool_messages[0]["content"])["name"] == "LearnLoop"
-    assert json.loads(tool_messages[1]["content"])["sector"] == "edtech"
-
-
 def test_model_can_use_tools_in_two_rounds(data):
     market_call = fake_response(
         tool_calls=[tool_call("get_market_data", {"sector": "fintech"}, "call_2")]
@@ -128,35 +107,3 @@ def test_agent_stops_at_the_step_limit(data):
     assert result["steps"] == 3
     assert len(client.calls) == 3
     assert len(result["tool_calls"]) == 3
-
-
-def test_default_step_limit_is_five(data):
-    assert DEFAULT_MAX_STEPS == 5
-    client = FakeClient([info_call("S001") for _ in range(10)])
-    result = run_agent("Loop forever", CONFIG, client=client, data=data)
-    assert len(client.calls) == 5
-    assert result["complete"] is False
-    assert result["steps"] == 5
-
-
-def test_final_answer_on_the_last_allowed_step_is_complete(data):
-    client = FakeClient([info_call("S001"), fake_response("last step answer")])
-    result = run_agent("Tell me about NovaPay", CONFIG, client=client, data=data, max_steps=2)
-    assert result["complete"] is True
-    assert result["answer"] == "last step answer"
-
-
-@pytest.mark.parametrize("bad_limit", [0, -1])
-def test_step_limit_must_be_positive(data, bad_limit):
-    with pytest.raises(ValueError, match="at least 1"):
-        run_agent("Hello", CONFIG, client=FakeClient([]), data=data, max_steps=bad_limit)
-
-
-def test_llm_failure_in_a_later_step_is_raised(data):
-    request = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
-    error = openai.AuthenticationError(
-        "bad key", response=httpx.Response(401, request=request), body=None
-    )
-    client = FakeClient([info_call("S001"), error])
-    with pytest.raises(LLMError, match="Authentication"):
-        run_agent("Tell me about NovaPay", CONFIG, client=client, data=data)

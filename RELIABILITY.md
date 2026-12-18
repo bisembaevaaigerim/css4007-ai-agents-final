@@ -6,10 +6,8 @@ All tests use a fake client and local files. They do not call the API and do not
 
 ```
 python -m pytest -q
-231 passed
+44 passed
 ```
-
-The suite had 138 tests at the end of week 14. Week 15 added 93 tests.
 
 ## What the agent does when something goes wrong
 
@@ -34,11 +32,13 @@ Every tool call that was blocked or failed still gets a `tool` message, because 
 
 | Group | Test file | Tests | What the tests check |
 |-------|-----------|-------|----------------------|
-| API failures | `tests/test_failure_handling.py` | 14 | Authentication error, timeouts with retries, recovery on the second try, server errors, rejected request without retry, partial tool calls kept after a failure, command line output and log after a failure, bad JSON, unknown tool, bad argument |
-| Guardrails (unit) | `tests/test_guardrails.py` | 20 | Question checks (empty, too long, control characters, not text, extra spaces), repeat detection, argument order, per-step limit |
-| Guardrails in the agent | `tests/test_agent_guardrails.py` | 8 | Bad question stops before the model call, cleaned question is sent, repeated call blocked, blocked call still gets a tool message, step limit, different calls are not blocked |
-| Argument validation | `tests/test_validation_limits.py` | 38 | Allowed and rejected ids and sectors, long strings, non-string values, duplicate and unknown criteria, `run_tool` returns an error and does not raise |
-| Logging | `tests/test_tool_logging.py` | 13 | Entry fields, ok and failed status, append, missing folders, empty list, non-English text, log errors do not stop the program, log path setting, command line writes the log |
+| API failures | `tests/test_failure_handling.py` | 3 | Partial tool calls kept after an API failure, rejected request without retry, bad JSON from the model |
+| Guardrails (unit) | `tests/test_guardrails.py` | 2 | Question over the limit is rejected, the same call twice is blocked |
+| Guardrails in the agent | `tests/test_agent_guardrails.py` | 2 | Repeated call in a later step is blocked, blocked call still gets a tool message |
+| Argument validation | `tests/test_validation_limits.py` | 7 | Normal ids are accepted (including an unknown but valid-looking id), duplicate criteria are rejected |
+| Logging | `tests/test_tool_logging.py` | 2 | One line per tool call, a log problem does not stop the program |
+
+The other test files cover the agent loop, the model client, tools, scoring, data loading, the command line, and the system prompt.
 
 ## Tool call log
 

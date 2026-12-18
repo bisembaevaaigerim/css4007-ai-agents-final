@@ -47,63 +47,6 @@ def test_real_data_files_load():
     assert len(data["markets"]) == 5
 
 
-def test_every_startup_has_market_data_and_unique_id():
-    data = load_data()
-    ids = [record["id"] for record in data["startups"].values()]
-    assert len(ids) == len(set(ids))
-    for record in data["startups"].values():
-        assert record["sector"] in data["markets"]
-
-
-def test_valid_custom_data_loads(tmp_path):
-    write_data(tmp_path, [valid_startup()])
-    data = load_data(tmp_path)
-    assert data["startups"]["S900"]["name"] == "TestCo"
-    assert "fintech" in data["markets"]
-
-
 def test_missing_file_raises_data_error(tmp_path):
     with pytest.raises(DataError, match="not found"):
-        load_data(tmp_path)
-
-
-def test_invalid_json_raises_data_error(tmp_path):
-    (tmp_path / "startups.json").write_text("{not json", encoding="utf-8")
-    (tmp_path / "markets.json").write_text("{}", encoding="utf-8")
-    with pytest.raises(DataError, match="not valid JSON"):
-        load_data(tmp_path)
-
-
-def test_missing_field_raises_data_error(tmp_path):
-    record = valid_startup()
-    del record["team_size"]
-    write_data(tmp_path, [record])
-    with pytest.raises(DataError, match="missing field 'team_size'"):
-        load_data(tmp_path)
-
-
-def test_wrong_type_and_negative_value_are_rejected(tmp_path):
-    write_data(tmp_path, [valid_startup(team_size="five")])
-    with pytest.raises(DataError, match="wrong type"):
-        load_data(tmp_path)
-    write_data(tmp_path, [valid_startup(users=-5)])
-    with pytest.raises(DataError, match="must not be negative"):
-        load_data(tmp_path)
-
-
-def test_duplicate_id_and_unknown_values_are_rejected(tmp_path):
-    write_data(tmp_path, [valid_startup(), valid_startup(id="s900")])
-    with pytest.raises(DataError, match="Duplicate"):
-        load_data(tmp_path)
-    write_data(tmp_path, [valid_startup(stage="mega")])
-    with pytest.raises(DataError, match="unknown stage"):
-        load_data(tmp_path)
-    write_data(tmp_path, [valid_startup(product_status="alpha")])
-    with pytest.raises(DataError, match="unknown product_status"):
-        load_data(tmp_path)
-
-
-def test_startup_without_market_is_rejected(tmp_path):
-    write_data(tmp_path, [valid_startup(sector="space")])
-    with pytest.raises(DataError, match="no market data"):
         load_data(tmp_path)

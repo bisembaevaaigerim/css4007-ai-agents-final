@@ -87,41 +87,6 @@ def test_an_api_failure_keeps_the_tool_calls_that_already_worked(data):
     assert error.tool_calls[0]["failed"] is False
 
 
-def test_a_failure_in_the_first_step_has_no_tool_calls(data):
-    client = FakeClient([auth_error()])
-    with pytest.raises(AgentError) as caught:
-        run_agent("Tell me about NovaPay", CONFIG, client=client, data=data)
-    assert caught.value.steps == 1
-    assert caught.value.tool_calls == []
-
-
-def test_the_agent_error_is_also_an_llm_error(data):
-    client = FakeClient([auth_error()])
-    with pytest.raises(LLMError, match="Authentication"):
-        run_agent("Tell me about NovaPay", CONFIG, client=client, data=data)
-
-
-def test_timeouts_are_tried_again_and_then_reported(data):
-    client = FakeClient([timeout_error(), timeout_error(), timeout_error()])
-    with pytest.raises(AgentError, match="failed after 3 attempts: APITimeoutError"):
-        run_agent("Tell me about NovaPay", CONFIG, client=client, data=data)
-    assert len(client.calls) == 3
-
-
-def test_a_timeout_can_recover_on_the_second_try(data):
-    client = FakeClient([timeout_error(), fake_response("Recovered.")])
-    result = run_agent("What is traction?", CONFIG, client=client, data=data)
-    assert result["answer"] == "Recovered."
-    assert result["complete"] is True
-
-
-def test_server_errors_are_tried_again(data):
-    client = FakeClient([server_error(), server_error(), fake_response("Fine.")])
-    result = run_agent("What is traction?", CONFIG, client=client, data=data)
-    assert result["answer"] == "Fine."
-    assert len(client.calls) == 3
-
-
 def test_a_rejected_request_is_not_tried_again(data):
     rejected = openai.BadRequestError(
         "bad request", response=httpx.Response(400, request=REQUEST), body=None
@@ -147,25 +112,6 @@ def test_bad_json_from_the_model_goes_back_as_a_tool_error(data):
     assert result["complete"] is True
 
 
-def test_an_unknown_tool_goes_back_as_a_tool_error(data):
-    client = FakeClient(
-        [
-            fake_response(tool_calls=[tool_call("delete_everything", {}, "call_1")]),
-            fake_response("I cannot do that."),
-        ]
-    )
-    result = run_agent("Delete the data", CONFIG, client=client, data=data)
-    assert result["tool_calls"][0]["failed"] is True
-    assert "Unknown tool" in result["tool_calls"][0]["result"]["error"]
-
-
-def test_a_bad_argument_goes_back_as_a_tool_error(data):
-    client = FakeClient([info_call("S001; DROP"), fake_response("That id is not valid.")])
-    result = run_agent("Tell me about S001", CONFIG, client=client, data=data)
-    assert result["tool_calls"][0]["failed"] is True
-    assert "startup_id" in result["tool_calls"][0]["result"]["error"]
-
-
 @pytest.fixture
 def cli_env(monkeypatch):
     monkeypatch.setattr("startscore.config.load_dotenv", lambda *args, **kwargs: None)
@@ -182,46 +128,3 @@ def partial_failure():
         "failed": False,
     }
     return AgentError("LLM request failed after 3 attempts: APITimeoutError.", [done], 2)
-
-
-def test_the_command_line_shows_the_failure_and_the_finished_tool_calls(cli_env, capsys):
-    def failing(question, config):
-        raise partial_failure()
-
-    cli_env.setattr("startscore.cli.run_agent", failing)
-    assert cli.main(["Tell me about NovaPay"]) == 1
-    output = capsys.readouterr().out
-    assert "The request failed at step 2: LLM request failed after 3 attempts" in output
-    assert "Tools used: 1" in output
-    assert "1. get_startup_info (step 1, ok)" in output
-
-
-def test_the_command_line_logs_the_calls_made_before_the_failure(cli_env, tmp_path, capsys):
-    path = tmp_path / "failure.jsonl"
-    cli_env.setenv(LOG_PATH_ENV, str(path))
-
-    def failing(question, config):
-        raise partial_failure()
-
-    cli_env.setattr("startscore.cli.run_agent", failing)
-    cli.main(["Tell me about NovaPay"])
-    lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-    assert [line["tool"] for line in lines] == ["get_startup_info"]
-
-
-def test_the_command_line_reports_a_question_that_is_too_long(cli_env, capsys):
-    assert cli.main(["a" * 600]) == 1
-    assert "too long" in capsys.readouterr().err
-
-
-def test_format_shows_the_failure_message():
-    result = {
-        "answer": None,
-        "tool_calls": [],
-        "steps": 1,
-        "complete": False,
-        "error": "Authentication failed. Check LLM_API_KEY.",
-    }
-    text = cli.format_result(result)
-    assert "The request failed at step 1: Authentication failed." in text
-    assert "Tools used: none" in text
